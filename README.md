@@ -25,7 +25,7 @@ administrator rights and makes these changes to the computer:
 
 - Copies the application to `C:\Program Files\PDF Light`.
 - Installs Ghostscript 10.08.0 to `C:\Program Files\gs` if the computer does not have it.
-- Creates the “PDF Light” printer (Windows `MS Publisher Color Printer` driver) with a local port
+- Creates the “PDF Light” printer (Windows `MS Publisher Imagesetter` driver) with a local port
   to the named pipe `\\.\pipe\PDFLight`.
 - Makes PDF Light start when you sign in (`HKLM\...\Run`).
 

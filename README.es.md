@@ -25,7 +25,7 @@ administrador y hace estos cambios en el equipo:
 
 - Copia la aplicación a `C:\Program Files\PDF Light`.
 - Instala Ghostscript 10.08.0 en `C:\Program Files\gs` si el equipo no lo tiene.
-- Crea la impresora «PDF Light» (driver `MS Publisher Color Printer` de Windows) con un puerto local
+- Crea la impresora «PDF Light» (driver `MS Publisher Imagesetter` de Windows) con un puerto local
   a la tubería `\\.\pipe\PDFLight`.
 - Hace que PDF Light arranque al iniciar sesión (`HKLM\...\Run`).
 
