@@ -93,14 +93,27 @@ pub fn jobs_dir() -> PathBuf {
 
 #[derive(Clone)]
 pub struct Job {
-    pub ps: PathBuf,
+    /// Uno o varios PostScript, en orden. Son varios cuando el programa manda cada página
+    /// como un trabajo de impresión aparte y se han agrupado.
+    pub parts: Vec<PathBuf>,
     pub title: String,
 }
 
 impl Job {
     pub fn from_file(ps: PathBuf) -> Job {
         let title = read_title(&ps);
-        Job { ps, title }
+        Job { parts: vec![ps], title }
+    }
+
+    /// ¿Es `next` otra entrega del mismo documento? Mismo título y no vacío.
+    pub fn continues_with(&self, next: &Job) -> bool {
+        !self.title.is_empty() && self.title == next.title
+    }
+
+    /// Texto para la lista: el título y, si agrupa varias entregas, cuántas.
+    pub fn label(&self, untitled: &str) -> String {
+        let title = if self.title.is_empty() { untitled } else { &self.title };
+        if self.parts.len() > 1 { format!("{title} ({})", self.parts.len()) } else { title.to_string() }
     }
 }
 
@@ -426,6 +439,20 @@ mod tests {
         assert_eq!(name("Ñandú.pdf"), "Ñandú");
         assert!(is_valid_file_name("a b"));
         assert!(!is_valid_file_name("a:b"));
+    }
+
+    #[test]
+    fn grouping() {
+        let job = |title: &str, file: &str| Job { parts: vec![file.into()], title: title.into() };
+        let mut a = job("Listado.txt", "1.ps");
+        let b = job("Listado.txt", "2.ps");
+        assert!(a.continues_with(&b));
+        assert!(!a.continues_with(&job("Otro", "3.ps")));
+        assert!(!job("", "4.ps").continues_with(&job("", "5.ps"))); // sin título no se puede saber
+        assert_eq!(a.label("(sin título)"), "Listado.txt");
+        a.parts.extend(b.parts);
+        assert_eq!(a.label("(sin título)"), "Listado.txt (2)");
+        assert_eq!(job("", "6.ps").label("(sin título)"), "(sin título)");
     }
 
     #[test]

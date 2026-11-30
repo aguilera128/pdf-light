@@ -3,7 +3,7 @@
 ; Compilar:  ISCC.exe installer\pdflight.iss
 ; Salida:    dist\PDFLight-Setup-<versión>.exe
 
-#define AppVersion "0.6.0"
+#define AppVersion "0.7.0"
 ; Instalador oficial de Ghostscript (AGPL), empaquetado tal cual desde vendor\.
 #define GsFile "gs10080w64.exe"
 

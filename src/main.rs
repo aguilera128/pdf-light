@@ -3,6 +3,7 @@
 
 mod i18n;
 mod logic;
+mod pipe;
 mod update;
 
 use i18n::{fill, t};
@@ -54,6 +55,10 @@ const ID_CLOSE: i32 = 2; // IDCANCEL (Esc)
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_DONE: u32 = WM_APP + 2;
 const WM_UPDATE: u32 = WM_APP + 3;
+const WM_JOB: u32 = WM_APP + 4;
+/// Trabajos con el mismo título que llegan con menos de este intervalo se tratan como un solo
+/// documento: hay programas que mandan cada página como un trabajo de impresión aparte.
+const GROUP_WINDOW: std::time::Duration = std::time::Duration::from_millis(2500);
 const TIMER_SPOOL: usize = 1;
 const TIMER_UPDATE: usize = 2;
 
@@ -63,6 +68,8 @@ struct App {
     busy: bool,
     options_open: bool,
     taskbar_created: u32,
+    /// Último trabajo recibido, retenido un momento por si le siguen más páginas.
+    staged: Option<(Job, std::time::Instant)>,
     /// Versión nueva encontrada en GitHub, si la hay.
     update: Option<String>,
     /// El último globo mostrado es el de la versión nueva: pulsarlo abre la página de descarga.
@@ -78,7 +85,7 @@ struct Done {
 }
 
 thread_local! {
-    static APP: RefCell<App> = RefCell::new(App { settings: Settings::load(), jobs: Vec::new(), busy: false, options_open: false, taskbar_created: 0, update: None, balloon_is_update: false });
+    static APP: RefCell<App> = RefCell::new(App { settings: Settings::load(), jobs: Vec::new(), busy: false, options_open: false, taskbar_created: 0, staged: None, update: None, balloon_is_update: false });
 }
 
 /// Acceso corto al estado. No llamar a nada modal (MessageBox, menús) dentro de `f`:
@@ -142,6 +149,11 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     });
                 }
                 SetTimer(hwnd, TIMER_SPOOL, 400, None);
+                let window = hwnd as isize;
+                pipe::listen(move |path| {
+                    let path = Box::into_raw(Box::new(path));
+                    PostMessageW(window as HWND, WM_JOB, 0, path as isize);
+                });
                 // Primera consulta al minuto de arrancar; después, una vez al día.
                 SetTimer(hwnd, TIMER_UPDATE, 60_000, None);
                 for job in logic::pending_jobs() {
@@ -158,10 +170,20 @@ unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 static SEQ: AtomicU32 = AtomicU32::new(0);
                 let secs = std::time::UNIX_EPOCH.elapsed().map(|d| d.as_secs()).unwrap_or(0);
                 let stamp = format!("{secs}-{:04}", SEQ.fetch_add(1, Ordering::Relaxed) % 10000);
+                // Instalaciones anteriores a la 0.7 usan un puerto a fichero en vez de la tubería.
                 if let Some(job) = logic::take_spooled_job(&stamp) {
+                    stage(hwnd, job);
+                }
+                // Si ya no llegan más páginas del documento retenido, se entrega.
+                let ready = app(|a| match &a.staged {
+                    Some((_, last)) if last.elapsed() >= GROUP_WINDOW => a.staged.take().map(|(job, _)| job),
+                    _ => None,
+                });
+                if let Some(job) = ready {
                     on_job(hwnd, job);
                 }
             }
+            WM_JOB => stage(hwnd, Job::from_file(*Box::from_raw(lparam as *mut PathBuf))),
             WM_COMMAND => match ((wparam & 0xFFFF) as i32, ((wparam >> 16) & 0xFFFF) as u32) {
                 (ID_SAVE, _) => save(hwnd),
                 (ID_CLOSE, _) => hide(hwnd),
@@ -491,8 +513,7 @@ unsafe fn refresh_list(hwnd: HWND, select: &[usize]) {
     unsafe {
         let list = GetDlgItem(hwnd, IDC_LIST);
         SendMessageW(list, LB_RESETCONTENT, 0, 0);
-        for title in app(|a| a.jobs.iter().map(|j| j.title.clone()).collect::<Vec<_>>()) {
-            let label = if title.is_empty() { t().untitled.to_string() } else { title };
+        for label in app(|a| a.jobs.iter().map(|j| j.label(t().untitled)).collect::<Vec<_>>()) {
             SendMessageW(list, LB_ADDSTRING, 0, w(&label).as_ptr() as isize);
         }
         for &i in select {
@@ -526,6 +547,25 @@ unsafe fn selection_changed(hwnd: HWND) {
     }
 }
 
+/// Retiene un trabajo recién llegado por si es una página suelta de un documento más largo:
+/// si el siguiente tiene el mismo título, se le añade; si es otro documento, el retenido se entrega.
+unsafe fn stage(hwnd: HWND, job: Job) {
+    unsafe {
+        let now = std::time::Instant::now();
+        let previous = app(|a| match &mut a.staged {
+            Some((staged, last)) if staged.continues_with(&job) => {
+                staged.parts.extend(job.parts);
+                *last = now;
+                None
+            }
+            slot => slot.replace((job, now)).map(|(staged, _)| staged),
+        });
+        if let Some(job) = previous {
+            on_job(hwnd, job);
+        }
+    }
+}
+
 /// Llega un trabajo de la impresora (o uno pendiente de una sesión anterior).
 unsafe fn on_job(hwnd: HWND, job: Job) {
     unsafe {
@@ -552,8 +592,7 @@ unsafe fn add_to_list(hwnd: HWND, job: Job) {
             refresh_list(hwnd, &[0]);
         } else {
             // No se toca la selección: el usuario puede estar a medias de elegir.
-            let label = if job.title.is_empty() { t().untitled } else { &job.title };
-            SendMessageW(GetDlgItem(hwnd, IDC_LIST), LB_ADDSTRING, 0, w(label).as_ptr() as isize);
+            SendMessageW(GetDlgItem(hwnd, IDC_LIST), LB_ADDSTRING, 0, w(&job.label(t().untitled)).as_ptr() as isize);
         }
         reveal(hwnd);
     }
@@ -564,7 +603,7 @@ unsafe fn spawn_convert(hwnd: HWND, jobs: Vec<Job>, target: PathBuf, title: Stri
     let settings = app(|a| a.settings.clone());
     let hwnd = hwnd as isize;
     std::thread::spawn(move || {
-        let inputs: Vec<PathBuf> = jobs.iter().map(|j| j.ps.clone()).collect();
+        let inputs: Vec<PathBuf> = jobs.iter().flat_map(|j| j.parts.clone()).collect();
         let result = logic::convert(&settings, &inputs, &target, &title, password.as_deref());
         let done = Box::into_raw(Box::new(Done { jobs, target, result, auto }));
         unsafe { PostMessageW(hwnd as HWND, WM_DONE, 0, done as isize) };
@@ -581,7 +620,7 @@ unsafe fn on_done(hwnd: HWND, done: Done) {
             (Ok(()), true) => tray(hwnd, NIM_MODIFY, Some((t().saved, &done.target.to_string_lossy(), false))),
             (Ok(()), false) => {
                 let left = app(|a| {
-                    a.jobs.retain(|j| !done.jobs.iter().any(|d| d.ps == j.ps));
+                    a.jobs.retain(|j| !done.jobs.iter().any(|d| d.parts == j.parts));
                     a.jobs.len()
                 });
                 set_text(hwnd, IDC_PASSWORD, ""); // la contraseña vale para un solo PDF
@@ -682,7 +721,9 @@ unsafe fn discard(hwnd: HWND) {
         let left = app(|a| {
             for &i in sel.iter().rev() {
                 if i < a.jobs.len() {
-                    let _ = std::fs::remove_file(&a.jobs.remove(i).ps);
+                    for part in a.jobs.remove(i).parts {
+                        let _ = std::fs::remove_file(part);
+                    }
                 }
             }
             a.jobs.len()

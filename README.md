@@ -7,6 +7,9 @@ printer and save the result as a PDF.
 
 - Save window with name, folder and quality.
 - Merges several print jobs into a single PDF, in the order you choose.
+- Programs that send every page as a separate print job are handled automatically: pages with the
+  same document name that arrive together become one job.
+- If PDF Light is not running, print jobs wait in the Windows queue until it starts.
 - Optional password to open the PDF.
 - Optional automatic saving, without asking, with a file name pattern (`{title}`, `{date}`, `{time}`).
 - A single executable of about 400 KB written in Rust, with no runtime; it lives in the system tray.
@@ -23,7 +26,7 @@ administrator rights and makes these changes to the computer:
 - Copies the application to `C:\Program Files\PDF Light`.
 - Installs Ghostscript 10.08.0 to `C:\Program Files\gs` if the computer does not have it.
 - Creates the “PDF Light” printer (Windows `MS Publisher Color Printer` driver) with a local port
-  that writes to `C:\ProgramData\PDFLight\spool\trabajo.ps`.
+  to the named pipe `\\.\pipe\PDFLight`.
 - Makes PDF Light start when you sign in (`HKLM\...\Run`).
 
 The installer is not signed, so Windows SmartScreen will show a warning: “More info” → “Run anyway”.
@@ -51,8 +54,7 @@ Settings are stored in `%AppData%\PDFLight\settings.json`.
 - Password protection uses 128-bit RC4 (PDF encryption revision 3), the strongest Ghostscript
   offers. It keeps the file from being opened casually; do not rely on it for sensitive documents.
   Passwords are limited to 32 unaccented (ASCII) characters.
-- The application has to be running: if it is not, only the last printed job is kept.
-- Meant for one user per computer at a time (the job folder is shared).
+- Meant for one user per computer at a time: print jobs go to whoever started PDF Light first.
 - Document names are received in the system's ANSI code page, so characters outside it
   (for example Japanese on a Western European system) arrive as `?`.
 

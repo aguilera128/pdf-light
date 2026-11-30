@@ -1,6 +1,6 @@
 ﻿#Requires -RunAsAdministrator
-# Crea la impresora virtual "PDF Light": driver PostScript de Windows + puerto local a fichero.
-# La app (PdfLight.exe) vigila ese fichero y convierte cada trabajo con Ghostscript.
+# Crea la impresora virtual "PDF Light": driver PostScript de Windows + puerto local a una tubería.
+# La app (pdflight.exe) escucha en esa tubería y convierte cada trabajo con Ghostscript.
 # Uso (PowerShell como administrador):  .\instalar-impresora.ps1 [-GhostscriptInstaller ruta\gsXXXXXw64.exe]
 param([string]$GhostscriptInstaller)
 
@@ -9,11 +9,15 @@ $nombre = 'PDF Light'
 # Driver v3 (pscript5) incluido en Windows. El "Microsoft PS Class Driver" (v4) no sirve:
 # pone "%%Title: MSxpsPS" en vez del nombre del documento.
 $driver = 'MS Publisher Color Printer'
-$spool  = Join-Path $env:ProgramData 'PDFLight\spool'
-$puerto = Join-Path $spool 'trabajo.ps'
+# Puerto local a una tubería con nombre: el spooler abre una conexión por trabajo, así que dos
+# trabajos seguidos no se pisan, y si la app no está en marcha esperan en la cola de Windows.
+$puerto = '\\.\pipe\PDFLight'
+# Puerto a fichero que usaban las versiones anteriores a la 0.7.
+$puertoAntiguo = Join-Path $env:ProgramData 'PDFLight\spool\trabajo.ps'
+$datos = Join-Path $env:ProgramData 'PDFLight'
 
-New-Item -ItemType Directory -Force $spool | Out-Null
-Start-Transcript -Path (Join-Path $env:ProgramData 'PDFLight\instalar.log') -Force | Out-Null
+New-Item -ItemType Directory -Force $datos | Out-Null
+Start-Transcript -Path (Join-Path $datos 'instalar.log') -Force | Out-Null
 try {
     if ($GhostscriptInstaller) {
         Write-Host "Instalando Ghostscript desde $GhostscriptInstaller"
@@ -21,17 +25,18 @@ try {
         if ($p.ExitCode -ne 0) { throw "El instalador de Ghostscript terminó con código $($p.ExitCode)" }
     }
 
-    # El spooler escribe el trabajo aquí y la app (sin privilegios) lo mueve: Usuarios necesita Modificar.
-    # NOTA: carpeta compartida por todos los usuarios del equipo; con varias sesiones a la vez,
-    # pasar a un monitor de puerto que entregue el trabajo a la sesión que imprime.
-    icacls $spool /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null
-
     if (-not (Get-PrinterPort -Name $puerto -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name $puerto }
     if (-not (Get-PrinterDriver -Name $driver -ErrorAction SilentlyContinue)) { Add-PrinterDriver -Name $driver }
     if (-not (Get-Printer -Name $nombre -ErrorAction SilentlyContinue)) {
         Add-Printer -Name $nombre -DriverName $driver -PortName $puerto
     }
     else { Set-Printer -Name $nombre -DriverName $driver -PortName $puerto }
+
+    # Limpieza de la instalación antigua: el puerto a fichero y su carpeta abierta a todos los usuarios.
+    if (Get-PrinterPort -Name $puertoAntiguo -ErrorAction SilentlyContinue) { Remove-PrinterPort -Name $puertoAntiguo }
+    $spool = Join-Path $datos 'spool'
+    if (Test-Path $spool) { Remove-Item $spool -Recurse -Force }
+
     Get-Printer -Name $nombre | Format-List Name, DriverName, PortName
     Write-Host 'OK'
 }

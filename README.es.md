@@ -7,6 +7,9 @@ impresora **PDF Light** y guarda el resultado como PDF.
 
 - Ventana de guardado con nombre, carpeta y calidad.
 - Une varios trabajos de impresión en un solo PDF, en el orden que elijas.
+- Los programas que mandan cada página como un trabajo aparte se tratan solos: las páginas con el
+  mismo nombre de documento que llegan seguidas quedan como un único trabajo.
+- Si PDF Light no está en marcha, los trabajos esperan en la cola de Windows hasta que arranque.
 - Contraseña opcional para abrir el PDF.
 - Guardado automático opcional, sin preguntar, con patrón de nombre (`{title}`, `{date}`, `{time}`).
 - Un ejecutable de unos 400 KB escrito en Rust, sin runtime; vive en la bandeja del sistema.
@@ -23,7 +26,7 @@ administrador y hace estos cambios en el equipo:
 - Copia la aplicación a `C:\Program Files\PDF Light`.
 - Instala Ghostscript 10.08.0 en `C:\Program Files\gs` si el equipo no lo tiene.
 - Crea la impresora «PDF Light» (driver `MS Publisher Color Printer` de Windows) con un puerto local
-  al fichero `C:\ProgramData\PDFLight\spool\trabajo.ps`.
+  a la tubería `\\.\pipe\PDFLight`.
 - Hace que PDF Light arranque al iniciar sesión (`HKLM\...\Run`).
 
 El instalador no está firmado, así que Windows SmartScreen mostrará un aviso: «Más información» →
@@ -52,8 +55,7 @@ Los ajustes se guardan en `%AppData%\PDFLight\settings.json`.
 - La contraseña usa RC4 de 128 bits (revisión 3 del cifrado PDF), lo más fuerte que ofrece
   Ghostscript. Evita que el fichero se abra sin más; no te fíes de ella para documentos sensibles.
   Admite hasta 32 caracteres sin acentos (ASCII).
-- La aplicación tiene que estar en marcha: si no lo está, solo se conserva el último trabajo impreso.
-- Pensada para un usuario por equipo a la vez (la carpeta de trabajos es común).
+- Pensada para un usuario por equipo a la vez: los trabajos van a quien arrancó PDF Light primero.
 - El nombre del documento llega en la página de códigos ANSI del sistema, así que los caracteres
   que no caben en ella (por ejemplo japonés en un Windows de Europa occidental) llegan como `?`.
 
